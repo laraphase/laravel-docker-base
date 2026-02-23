@@ -1,0 +1,102 @@
+# docker-compose.yml – Local development environment
+#
+# Usage:
+#   docker compose up          # start in the foreground
+#   docker compose up -d       # start in the background
+#   docker compose logs -f     # tail logs
+#   docker compose down        # stop and remove containers
+#
+# Visit http://localhost:8080 to access the application.
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    # Override CMD to keep the container alive without a real app present
+    # In a real Laravel project you would remove this override.
+    volumes:
+      # Mount source code for live editing (development only)
+      - .:/var/www/html
+    environment:
+      APP_ENV: local
+      APP_DEBUG: "true"
+      DB_CONNECTION: mysql
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_DATABASE: laravel
+      DB_USERNAME: laravel
+      DB_PASSWORD: secret
+      REDIS_HOST: redis
+      CACHE_DRIVER: redis
+      QUEUE_CONNECTION: redis
+      SESSION_DRIVER: redis
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "php-fpm8.5", "-t"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  nginx:
+    image: nginx:alpine
+    ports:
+      - "8080:80"
+    volumes:
+      # Public directory only – never expose PHP files to Nginx directly
+      - ./:/var/www/html:ro
+    # Minimal inline Nginx config so a dedicated file is not required
+    # for a quick local test. Replace with a proper config file in production.
+    command: >
+      sh -c "cat > /etc/nginx/conf.d/default.conf <<'EOF'
+      server {
+          listen 80;
+          root /var/www/html/public;
+          index index.php;
+
+          location / {
+              try_files \$$uri \$$uri/ /index.php?\$$query_string;
+          }
+
+          location ~ \.php$$ {
+              fastcgi_pass app:9000;
+              fastcgi_index index.php;
+              include fastcgi_params;
+              fastcgi_param SCRIPT_FILENAME \$$document_root\$$fastcgi_script_name;
+          }
+      }
+      EOF
+      nginx -g 'daemon off;'"
+    depends_on:
+      - app
+
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: laravel
+      MYSQL_USER: laravel
+      MYSQL_PASSWORD: secret
+      MYSQL_ROOT_PASSWORD: root_secret
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-ularavel", "-psecret"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --save 60 1 --loglevel warning
+    volumes:
+      - redis_data:/data
+
+volumes:
+  db_data:
+  redis_data:
